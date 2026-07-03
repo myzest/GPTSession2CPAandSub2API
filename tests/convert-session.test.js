@@ -438,6 +438,17 @@ function testCodexManagerAuthJsonPreservesRealRefreshAndMetadata() {
   assert.equal(authJson.meta.chatgpt_account_id, "chatgpt-account-1");
 }
 
+function testDownloadAliveButtonHasClickHandler() {
+  const { elements } = loadPageScript();
+  const downloadAliveOutput = elements.get("#download-alive-output");
+
+  assert.equal(
+    typeof downloadAliveOutput.listeners.click,
+    "function",
+    "expected 导出可用 button to be wired to its click handler",
+  );
+}
+
 testSub2apiAccountUsesAccessTokenExpiry();
 testSub2apiAccountsUseTheirOwnAccessTokenExpiry();
 testSub2apiAccountWithRefreshTokenOmitsAccessTokenExpiry();
@@ -448,4 +459,5 @@ testCodexAuthJsonMatchesNativeShapeWhenMissingRefreshToken();
 testCodexAuthJsonPreservesRealRefreshTokenAndIdToken();
 testCodexManagerAuthJsonUsesEmptyRefreshTokenWhenMissing();
 testCodexManagerAuthJsonPreservesRealRefreshAndMetadata();
+testDownloadAliveButtonHasClickHandler();
 console.log("convert-session tests passed");

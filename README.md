@@ -64,4 +64,6 @@ ChatGPT Web session 通常不包含 OAuth 文件里常见的 `refresh_token`，�
 docs/index.html
 ```
 
-所有解析和转换都在浏览器本地完成，不上传 token，不写入本地存储。
+所有解析和转换都在浏览器本地完成，转换/导出不上传 token，不写入本地存储。
+
+如使用页面内的 `401 测活` 功能，浏览器会直接请求 OpenAI `https://api.openai.com/v1/me` 并携带待检测的 access token；token 不经过本站服务器。
