@@ -881,15 +881,16 @@
                 aria-label="用量百分比上限" title="仅导出低于此用量百分比的账号" />
             </div>
             <button class="button button-secondary" id="download-alive-output" type="button" disabled>导出可用</button>
+            <button class="button button-secondary" id="download-filtered-alive-output" type="button" disabled>导出筛选可用</button>
             <button class="button button-secondary" id="download-reset-credit-output" type="button" disabled>导出拥有重置次数的账号 (0)</button>
-            <span class="check-alive-count" id="check-401-alive-count" aria-live="polite">可导出 0 / 可用 0</span>
+            <span class="check-alive-count" id="check-401-alive-count" aria-live="polite">筛选可导出 0 / 可用 0</span>
             <label for="check-401-concurrency">
               并发
               <input id="check-401-concurrency" type="number" min="1" max="20" value="5" />
             </label>
           </div>
           <p class="notice" id="check-401-notice">
-            网络检测直连 OpenAI，token 不经过本站服务器。用量查询参考 sub2api；遇到跨域限制时请通过 <code>http://localhost</code> 运行本页。
+            网络检测与用量查询均由浏览器直接请求 OpenAI，token 不经过本站服务器；跨域失败时会在账号行显示查询失败。
           </p>
           <div class="query-statuses" aria-live="polite">
             <div class="status-line check-status-line" id="check-401-status">401 测活未开始。</div>
@@ -999,6 +1000,7 @@
         cpaNotice: document.querySelector("#cpa-notice"),
         downloadOutput: document.querySelector("#download-output"),
         downloadAliveOutput: document.querySelector("#download-alive-output"),
+        downloadFilteredAliveOutput: document.querySelector("#download-filtered-alive-output"),
         downloadResetCreditOutput: document.querySelector("#download-reset-credit-output"),
         fileInput: document.querySelector("#file-input"),
         formatButtons: Array.from(document.querySelectorAll("[data-format]")),
@@ -2139,8 +2141,9 @@
         const exportableCount = getUsageFilteredAliveConverted().length;
         elements.check401.disabled = !hasAccounts || state.check401.running;
         elements.cancelCheck401.classList.toggle("hidden", !state.check401.running);
-        elements.downloadAliveOutput.disabled = state.check401.running || state.usage.running || exportableCount === 0;
-        elements.check401AliveCount.textContent = `可导出 ${exportableCount} / 可用 ${aliveCount}`;
+        elements.downloadAliveOutput.disabled = state.check401.running || aliveCount === 0;
+        elements.downloadFilteredAliveOutput.disabled = state.check401.running || state.usage.running || exportableCount === 0;
+        elements.check401AliveCount.textContent = `筛选可导出 ${exportableCount} / 可用 ${aliveCount}`;
         elements.check401Concurrency.disabled = state.check401.running || state.usage.running;
       }
 
@@ -2524,7 +2527,7 @@
           const isAbort = error instanceof Error && error.name === "AbortError";
           const cancelledByUser = isAbort && options.signal?.aborted;
           const browserHint = !isAbort && error instanceof TypeError
-            ? "浏览器跨域请求被拒绝；请通过 http://localhost 运行本页后重试"
+            ? "浏览器跨域请求被拒绝"
             : "";
           return {
             status: cancelledByUser ? "cancelled" : "error",
@@ -2951,15 +2954,30 @@
       }
 
       function downloadAliveOutput() {
-        const aliveConverted = getUsageFilteredAliveConverted();
+        const aliveConverted = getAliveConverted();
         if (!aliveConverted.length) {
-          setStatus(elements.check401Status, "暂无同时满足 401 可用和用量筛选条件的账号。", "error");
+          setStatus(elements.check401Status, "暂无 401 测活可用账号。", "error");
           updateCheck401Controls();
           return;
         }
 
         const outputText = JSON.stringify(buildOutputDocument(aliveConverted), null, 2);
         downloadConvertedOutput(aliveConverted, outputText, { aliveOnly: true, jsonOnly: true });
+      }
+
+      function downloadFilteredAliveOutput() {
+        const filteredConverted = getUsageFilteredAliveConverted();
+        if (!filteredConverted.length) {
+          setStatus(elements.check401Status, "暂无同时满足 401 可用和用量筛选条件的账号。", "error");
+          updateCheck401Controls();
+          return;
+        }
+
+        const outputText = JSON.stringify(buildOutputDocument(filteredConverted), null, 2);
+        downloadConvertedOutput(filteredConverted, outputText, {
+          fileTag: "filtered-alive",
+          jsonOnly: true,
+        });
       }
 
       function downloadResetCreditOutput() {
@@ -3229,6 +3247,7 @@
       elements.copyOutput.addEventListener("click", copyOutput);
       elements.downloadOutput.addEventListener("click", downloadOutput);
       elements.downloadAliveOutput.addEventListener("click", downloadAliveOutput);
+      elements.downloadFilteredAliveOutput.addEventListener("click", downloadFilteredAliveOutput);
       elements.downloadResetCreditOutput.addEventListener("click", downloadResetCreditOutput);
       elements.pickFiles.addEventListener("click", () => elements.fileInput.click());
       elements.fileInput.addEventListener("change", (event) => {

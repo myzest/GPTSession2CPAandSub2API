@@ -564,6 +564,7 @@ async function testExportAliveRequires401AndSelectedUsageBelowLimit() {
   const queryUsage = elements.get("#query-usage");
   const check401 = elements.get("#check-401");
   const downloadAlive = elements.get("#download-alive-output");
+  const downloadFilteredAlive = elements.get("#download-filtered-alive-output");
   const windowFilter = elements.get("#usage-window-filter");
   const percentFilter = elements.get("#usage-percent-filter");
 
@@ -577,20 +578,24 @@ async function testExportAliveRequires401AndSelectedUsageBelowLimit() {
   percentFilter.value = "30";
   await dispatch(queryUsage, "click");
   assert.equal(downloadAlive.disabled, true, "usage alone must not make the account exportable");
+  assert.equal(downloadFilteredAlive.disabled, true, "usage alone must not make the account filter-exportable");
 
   await dispatch(check401, "click");
-  assert.equal(downloadAlive.disabled, false, "25% must pass the 5h < 30% filter after 401 succeeds");
-  assert.equal(elements.get("#check-401-alive-count").textContent, "可导出 1 / 可用 1");
+  assert.equal(downloadAlive.disabled, false, "401 success must enable unfiltered alive export");
+  assert.equal(downloadFilteredAlive.disabled, false, "25% must pass the 5h < 30% filter after 401 succeeds");
+  assert.equal(elements.get("#check-401-alive-count").textContent, "筛选可导出 1 / 可用 1");
   assert.match(elements.get("#stat-available").innerHTML, /<strong>1<\/strong>/);
 
   percentFilter.value = "25";
   dispatch(percentFilter, "input");
-  assert.equal(downloadAlive.disabled, true, "usage equal to the threshold must not pass a strict below filter");
+  assert.equal(downloadAlive.disabled, false, "unfiltered alive export must ignore the usage threshold");
+  assert.equal(downloadFilteredAlive.disabled, true, "usage equal to the threshold must not pass a strict below filter");
 
   windowFilter.value = "sevenDay";
   percentFilter.value = "61";
   dispatch(windowFilter, "change");
-  assert.equal(downloadAlive.disabled, false, "60% must pass the 7d < 61% filter");
+  assert.equal(downloadFilteredAlive.disabled, false, "60% must pass the 7d < 61% filter");
+  assert.equal(typeof downloadFilteredAlive.listeners.click, "function");
 }
 
 async function testAccountStatisticsCountsActual401Responses() {
