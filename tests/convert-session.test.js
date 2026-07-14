@@ -39,7 +39,7 @@ function createFakeElement(selector, options = {}) {
     },
     append() {},
     click() {
-      this.listeners.click?.({ target: this });
+      return this.listeners.click?.({ target: this });
     },
     remove() {},
     select() {},
@@ -49,7 +49,7 @@ function createFakeElement(selector, options = {}) {
   };
 }
 
-function loadPageScript() {
+function loadPageScript(options = {}) {
   const htmlPath = path.join(__dirname, "..", "docs", "index.html");
   const html = fs.readFileSync(htmlPath, "utf8");
   const match = html.match(/<script>\s*([\s\S]*?)\s*<\/script>\s*<\/body>/);
@@ -81,6 +81,8 @@ function loadPageScript() {
   };
 
   const context = {
+    AbortController,
+    DOMException,
     TextDecoder,
     TextEncoder,
     URL: {
@@ -94,6 +96,7 @@ function loadPageScript() {
     clearTimeout,
     console,
     document,
+    fetch: options.fetch,
     navigator: {
       clipboard: {
         async writeText() {},
@@ -109,7 +112,7 @@ function loadPageScript() {
 
 function dispatch(element, type) {
   assert.equal(typeof element.listeners[type], "function", `missing ${type} listener on ${element.selector}`);
-  element.listeners[type]({ target: element });
+  return element.listeners[type]({ target: element });
 }
 
 function jwtWithPayload(payload) {
@@ -449,15 +452,190 @@ function testDownloadAliveButtonHasClickHandler() {
   );
 }
 
-testSub2apiAccountUsesAccessTokenExpiry();
-testSub2apiAccountsUseTheirOwnAccessTokenExpiry();
-testSub2apiAccountWithRefreshTokenOmitsAccessTokenExpiry();
-testSyntheticIdTokenHasCodexParseableJwtFormat();
-testAxonHubAuthJsonUsesPlaceholderRefreshTokenWhenMissing();
-testAxonHubAuthJsonPreservesRealRefreshToken();
-testCodexAuthJsonMatchesNativeShapeWhenMissingRefreshToken();
-testCodexAuthJsonPreservesRealRefreshTokenAndIdToken();
-testCodexManagerAuthJsonUsesEmptyRefreshTokenWhenMissing();
-testCodexManagerAuthJsonPreservesRealRefreshAndMetadata();
-testDownloadAliveButtonHasClickHandler();
-console.log("convert-session tests passed");
+async function testUsageQueryUsesSub2apiQuotaRequestAndRendersWindows() {
+  const requests = [];
+  const { elements } = loadPageScript({
+    async fetch(url, options) {
+      requests.push({ url, options });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            plan_type: "plus",
+            rate_limit: {
+              primary_window: {
+                used_percent: 25.4,
+                limit_window_seconds: 18000,
+                reset_at: 1893456000,
+              },
+              secondary_window: {
+                used_percent: 60,
+                limit_window_seconds: 604800,
+                reset_at: 1893542400,
+              },
+            },
+            rate_limit_reset_credits: {
+              available_count: 2,
+            },
+          };
+        },
+      };
+    },
+  });
+  const input = elements.get("#session-input");
+  const queryUsage = elements.get("#query-usage");
+  const accountBody = elements.get("#account-body");
+
+  input.value = JSON.stringify({
+    user: { email: "usage@example.com" },
+    account: { id: "chatgpt-account-usage" },
+    accessToken: jwtWithPayload({ exp: 1893456000 }),
+  });
+  dispatch(input, "input");
+  await dispatch(queryUsage, "click");
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "https://chatgpt.com/backend-api/wham/usage");
+  assert.equal(requests[0].options.method, "GET");
+  assert.equal(requests[0].options.headers["chatgpt-account-id"], "chatgpt-account-usage");
+  assert.equal(requests[0].options.headers["openai-beta"], "codex-1");
+  assert.equal(requests[0].options.headers.Originator, "Codex Desktop");
+  assert.match(requests[0].options.headers.Authorization, /^Bearer /);
+  assert.equal(requests[0].options.credentials, "omit");
+  assert.match(accountBody.innerHTML, /5h<\/strong> 25\.4%/);
+  assert.match(accountBody.innerHTML, /7d<\/strong> 60%/);
+  assert.match(accountBody.innerHTML, /重置券 2/);
+  assert.equal(elements.get("#download-reset-credit-output").disabled, false);
+  assert.equal(elements.get("#download-reset-credit-output").textContent, "导出拥有重置次数的账号 (1)");
+  assert.equal(typeof elements.get("#download-reset-credit-output").listeners.click, "function");
+  assert.match(elements.get("#stat-usage-5h-50").innerHTML, /<strong>1<\/strong>/);
+  assert.match(elements.get("#stat-usage-5h-10").innerHTML, /<strong>0<\/strong>/);
+  assert.match(elements.get("#stat-usage-7d-50").innerHTML, /<strong>0<\/strong>/);
+  assert.match(elements.get("#stat-reset-credit").innerHTML, /<strong>1<\/strong>/);
+}
+
+async function testUsageQueryRejectsMissingAccountIdWithoutNetworkRequest() {
+  let fetchCount = 0;
+  const { elements } = loadPageScript({
+    async fetch() {
+      fetchCount += 1;
+      throw new Error("unexpected fetch");
+    },
+  });
+  const input = elements.get("#session-input");
+  const queryUsage = elements.get("#query-usage");
+
+  input.value = JSON.stringify({
+    user: { email: "missing-account@example.com" },
+    accessToken: jwtWithPayload({ exp: 1893456000, email: "missing-account@example.com" }),
+  });
+  dispatch(input, "input");
+  await dispatch(queryUsage, "click");
+
+  assert.equal(fetchCount, 0);
+  assert.match(elements.get("#account-body").innerHTML, /缺少账号 ID/);
+}
+
+async function testExportAliveRequires401AndSelectedUsageBelowLimit() {
+  const { elements } = loadPageScript({
+    async fetch(url) {
+      if (url === "https://api.openai.com/v1/me") {
+        return {
+          status: 200,
+          headers: { get() { return null; } },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            rate_limit: {
+              primary_window: { used_percent: 25, limit_window_seconds: 18000 },
+              secondary_window: { used_percent: 60, limit_window_seconds: 604800 },
+            },
+          };
+        },
+      };
+    },
+  });
+  const input = elements.get("#session-input");
+  const queryUsage = elements.get("#query-usage");
+  const check401 = elements.get("#check-401");
+  const downloadAlive = elements.get("#download-alive-output");
+  const windowFilter = elements.get("#usage-window-filter");
+  const percentFilter = elements.get("#usage-percent-filter");
+
+  input.value = JSON.stringify({
+    user: { email: "filter@example.com" },
+    account: { id: "chatgpt-account-filter" },
+    accessToken: jwtWithPayload({ exp: 1893456000 }),
+  });
+  dispatch(input, "input");
+  windowFilter.value = "fiveHour";
+  percentFilter.value = "30";
+  await dispatch(queryUsage, "click");
+  assert.equal(downloadAlive.disabled, true, "usage alone must not make the account exportable");
+
+  await dispatch(check401, "click");
+  assert.equal(downloadAlive.disabled, false, "25% must pass the 5h < 30% filter after 401 succeeds");
+  assert.equal(elements.get("#check-401-alive-count").textContent, "可导出 1 / 可用 1");
+  assert.match(elements.get("#stat-available").innerHTML, /<strong>1<\/strong>/);
+
+  percentFilter.value = "25";
+  dispatch(percentFilter, "input");
+  assert.equal(downloadAlive.disabled, true, "usage equal to the threshold must not pass a strict below filter");
+
+  windowFilter.value = "sevenDay";
+  percentFilter.value = "61";
+  dispatch(windowFilter, "change");
+  assert.equal(downloadAlive.disabled, false, "60% must pass the 7d < 61% filter");
+}
+
+async function testAccountStatisticsCountsActual401Responses() {
+  const { elements } = loadPageScript({
+    async fetch(url) {
+      assert.equal(url, "https://api.openai.com/v1/me");
+      return {
+        status: 401,
+        headers: { get() { return null; } },
+      };
+    },
+  });
+  const input = elements.get("#session-input");
+  input.value = JSON.stringify({
+    user: { email: "dead@example.com" },
+    account: { id: "chatgpt-account-dead" },
+    accessToken: jwtWithPayload({ exp: 1893456000 }),
+  });
+  dispatch(input, "input");
+  await dispatch(elements.get("#check-401"), "click");
+
+  assert.match(elements.get("#stat-401").innerHTML, /<strong>1<\/strong>/);
+  assert.match(elements.get("#stat-available").innerHTML, /<strong>0<\/strong>/);
+}
+
+async function main() {
+  testSub2apiAccountUsesAccessTokenExpiry();
+  testSub2apiAccountsUseTheirOwnAccessTokenExpiry();
+  testSub2apiAccountWithRefreshTokenOmitsAccessTokenExpiry();
+  testSyntheticIdTokenHasCodexParseableJwtFormat();
+  testAxonHubAuthJsonUsesPlaceholderRefreshTokenWhenMissing();
+  testAxonHubAuthJsonPreservesRealRefreshToken();
+  testCodexAuthJsonMatchesNativeShapeWhenMissingRefreshToken();
+  testCodexAuthJsonPreservesRealRefreshTokenAndIdToken();
+  testCodexManagerAuthJsonUsesEmptyRefreshTokenWhenMissing();
+  testCodexManagerAuthJsonPreservesRealRefreshAndMetadata();
+  testDownloadAliveButtonHasClickHandler();
+  await testUsageQueryUsesSub2apiQuotaRequestAndRendersWindows();
+  await testUsageQueryRejectsMissingAccountIdWithoutNetworkRequest();
+  await testExportAliveRequires401AndSelectedUsageBelowLimit();
+  await testAccountStatisticsCountsActual401Responses();
+  console.log("convert-session tests passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

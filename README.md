@@ -67,3 +67,5 @@ docs/index.html
 所有解析和转换都在浏览器本地完成，转换/导出不上传 token，不写入本地存储。
 
 如使用页面内的 `401 测活` 功能，浏览器会直接请求 OpenAI `https://api.openai.com/v1/me` 并携带待检测的 access token；token 不经过本站服务器。
+
+如使用页面内的 `查询用量` 功能，浏览器会参考 sub2api 的 OpenAI quota 查询实现，直接请求 `https://chatgpt.com/backend-api/wham/usage`，并显示 5 小时、7 天用量窗口和可用重置券数量；token 同样不经过本站服务器。`导出可用` 只导出 401 测活可用且所选 5h/7d 用量严格低于阈值的账号；`导出拥有重置次数的账号` 独立导出查询结果中重置券数量大于 0 的账号。OpenAI 对该接口有来源限制，在线页面出现跨域错误时，请在项目目录运行 `python3 -m http.server 8000 --directory docs`，再打开 `http://localhost:8000` 使用。
